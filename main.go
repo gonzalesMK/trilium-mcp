@@ -20,7 +20,7 @@ import (
 
 const (
 	serverName    = "trilium-mcp"
-	serverVersion = "0.1.5"
+	serverVersion = "0.2.0"
 )
 
 type logLevel int
@@ -43,8 +43,9 @@ func parseLogLevel(s string) logLevel {
 }
 
 type handlers struct {
-	c   *Client
-	lvl logLevel
+	c     *Client
+	lvl   logLevel
+	files fileConfig
 }
 
 func main() {
@@ -75,7 +76,7 @@ func run(ctx context.Context, getenv func(string) string, stdin io.Reader, stdou
 	}
 
 	lvl := parseLogLevel(getenv("TRILIUM_MCP_LOG"))
-	h := &handlers{c: NewClient(baseURL, token, timeout), lvl: lvl}
+	h := &handlers{c: NewClient(baseURL, token, timeout), lvl: lvl, files: fileConfigFromEnv(getenv)}
 
 	if lvl != logOff {
 		log.Printf("starting %s v%s — trilium=%s timeout=%s log=%s", serverName, serverVersion, strings.Join(h.c.URLs(), ","), timeout, logLevelName(lvl))
@@ -199,7 +200,7 @@ func (h *handlers) register(s *server.MCPServer) {
 	}
 
 	s.AddTool(mcp.NewTool("create_note",
-		mcp.WithDescription("Create a new note in Trilium. Returns the new note's id and basic metadata."),
+		mcp.WithDescription("Create a new note in Trilium. Returns the new note's id and basic metadata. "+autoEmbedDesc),
 		mcp.WithToolAnnotation(additive),
 		mcp.WithString("title", mcp.Required(), mcp.Description("Note title")),
 		mcp.WithString("content", mcp.Description("Note body. For type=text expect HTML; for type=code use raw text.")),
@@ -207,6 +208,7 @@ func (h *handlers) register(s *server.MCPServer) {
 		mcp.WithString("type", mcp.Description("Note type: text|code|book|relationMap|... default text")),
 		mcp.WithString("mime", mcp.Description("MIME type, e.g. text/html, text/markdown, application/json")),
 		mcp.WithObject("labels", mcp.Description("Map of label name -> value to attach immediately after creation. Pass as a JSON object, e.g. {\"host\":\"mac-mini\",\"category\":\"runbooks\"} — NOT as a stringified JSON.")),
+		mcp.WithBoolean("fetch_remote", mcp.Description(fetchRemoteDesc)),
 	), h.withLogging("create_note", h.createNote))
 
 	s.AddTool(mcp.NewTool("get_note",
@@ -217,20 +219,22 @@ func (h *handlers) register(s *server.MCPServer) {
 	), h.withLogging("get_note", h.getNote))
 
 	s.AddTool(mcp.NewTool("update_note",
-		mcp.WithDescription("Patch a note's title, type, and/or replace its body content. Partial: any field you OMIT stays unchanged; any field you INCLUDE (even with an empty string) is applied. To update only the title, send {note_id, title} and skip content."),
+		mcp.WithDescription("Patch a note's title, type, and/or replace its body content. Partial: any field you OMIT stays unchanged; any field you INCLUDE (even with an empty string) is applied. To update only the title, send {note_id, title} and skip content. "+autoEmbedDesc),
 		mcp.WithToolAnnotation(destructive),
 		mcp.WithString("note_id", mcp.Required()),
 		mcp.WithString("title", mcp.Description("New title")),
 		mcp.WithString("type", mcp.Description("New type")),
 		mcp.WithString("content", mcp.Description("Replace body with this content")),
+		mcp.WithBoolean("fetch_remote", mcp.Description(fetchRemoteDesc)),
 	), h.withLogging("update_note", h.updateNote))
 
 	s.AddTool(mcp.NewTool("append_content",
-		mcp.WithDescription("Append text to a note's existing body, separated by a configurable separator."),
+		mcp.WithDescription("Append text to a note's existing body, separated by a configurable separator. "+autoEmbedDesc),
 		mcp.WithToolAnnotation(additive),
 		mcp.WithString("note_id", mcp.Required()),
 		mcp.WithString("content", mcp.Required(), mcp.Description("Text to append")),
 		mcp.WithString("separator", mcp.Description("Separator between old and new content (default \\n\\n)")),
+		mcp.WithBoolean("fetch_remote", mcp.Description(fetchRemoteDesc)),
 	), h.withLogging("append_content", h.appendContent))
 
 	s.AddTool(mcp.NewTool("delete_note",
@@ -304,9 +308,10 @@ func (h *handlers) register(s *server.MCPServer) {
 	), h.withLogging("delete_branch", h.deleteBranch))
 
 	s.AddTool(mcp.NewTool("batch_create_notes",
-		mcp.WithDescription("Create many notes in a single tool call. Each item has the same fields as create_note (title, content, parent_note_id, type, mime, labels). Use when restructuring or seeding a section — saves the per-call schema overhead an agent pays for repeated create_note calls."),
+		mcp.WithDescription("Create many notes in a single tool call. Each item has the same fields as create_note (title, content, parent_note_id, type, mime, labels). Use when restructuring or seeding a section — saves the per-call schema overhead an agent pays for repeated create_note calls. "+autoEmbedDesc),
 		mcp.WithToolAnnotation(additive),
 		mcp.WithArray("notes", mcp.Required(), mcp.Description("Array of note specs. Each: {title (required), content?, parent_note_id?, type?, mime?, labels?}")),
+		mcp.WithBoolean("fetch_remote", mcp.Description(fetchRemoteDesc)),
 	), h.withLogging("batch_create_notes", h.batchCreateNotes))
 
 	s.AddTool(mcp.NewTool("batch_delete_notes",
@@ -323,7 +328,17 @@ func (h *handlers) register(s *server.MCPServer) {
 		mcp.WithBoolean("include_content", mcp.Description("Include body content of each note (default false — saves tokens)")),
 		mcp.WithNumber("limit", mcp.Description("Hard cap on total notes returned (default 200) — protects against accidental fetches of huge trees")),
 	), h.withLogging("get_note_subtree", h.getNoteSubtree))
+
+	h.registerFiles(s, readOnly, additive)
 }
+
+const autoEmbedDesc = "Files referenced by local path in a text note's content are uploaded automatically as attachments and the references rewritten: <img src=\"/abs/path.png\">, <a href=\"/abs/file.pdf\">, ![alt](/abs/path.png) and [text](/abs/file.pdf) (also ~/ and file:// paths; images and PDF only). Results list them under 'attachments'; files that could not be used are listed under 'embed_errors' and left unchanged."
+
+const fetchRemoteDesc = "Also download http(s) images referenced in the content (<img src> or ![](url)) and store them in Trilium, keeping a local copy (default false: web images stay as links)."
+
+// isBinaryNote reports whether a note's content is a file (image, PDF, ...)
+// rather than text, so it must not be returned as a string.
+func isBinaryNote(typ string) bool { return typ == "image" || typ == "file" }
 
 func boolPtr(b bool) *bool { return &b }
 
@@ -441,14 +456,36 @@ func (h *handlers) createNote(ctx context.Context, req mcp.CallToolRequest) (*mc
 			return errResult("note %s created but label %q failed: %v", resp.Note.NoteID, k, err)
 		}
 	}
-	return okJSON(map[string]any{
+	rep, err := h.embedAfterCreate(ctx, resp, creq.Content, argBool(req, "fetch_remote"))
+	if err != nil {
+		return errResult("%v", err)
+	}
+	out := map[string]any{
 		"note_id":         resp.Note.NoteID,
 		"title":           resp.Note.Title,
 		"type":            resp.Note.Type,
 		"parent_note_id":  resp.Branch.ParentNoteID,
 		"branch_id":       resp.Branch.BranchID,
 		"labels_attached": labels,
-	})
+	}
+	rep.addTo(out)
+	return okJSON(out)
+}
+
+// embedAfterCreate uploads files referenced in a freshly created note's
+// content (the note must exist to own attachments) and rewrites the content.
+func (h *handlers) embedAfterCreate(ctx context.Context, resp *CreateNoteResponse, content string, fetchRemote bool) (embedReport, error) {
+	id := resp.Note.NoteID
+	newContent, rep, err := h.embedForNote(ctx, id, resp.Note.Type, content, fetchRemote)
+	if err != nil {
+		return rep, fmt.Errorf("note %s created but embedding its files failed: %v", id, err)
+	}
+	if newContent != content {
+		if err := h.c.UpdateNoteContent(ctx, id, newContent); err != nil {
+			return rep, fmt.Errorf("note %s created and %d file(s) uploaded, but rewriting its content to show them failed: %v", id, len(rep.Attachments), err)
+		}
+	}
+	return rep, nil
 }
 
 func (h *handlers) getNote(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -461,7 +498,9 @@ func (h *handlers) getNote(ctx context.Context, req mcp.CallToolRequest) (*mcp.C
 		return errResult("get_note failed: %v", err)
 	}
 	out := map[string]any{"note": note}
-	if argBool(req, "include_content") {
+	if argBool(req, "include_content") && isBinaryNote(note.Type) {
+		out["content_omitted"] = "binary " + note.Type + " note; use get_attachment with note_id to see or save it"
+	} else if argBool(req, "include_content") {
 		c, err := h.c.GetNoteContent(ctx, id)
 		if err != nil {
 			return errResult("get_note: content fetch failed: %v", err)
@@ -491,8 +530,18 @@ func (h *handlers) updateNote(ctx context.Context, req mcp.CallToolRequest) (*mc
 		}
 		updated = n
 	}
+	var rep embedReport
 	if content, ok := argStringPresent(req, "content"); ok {
-		if err := h.c.UpdateNoteContent(ctx, id, content); err != nil {
+		noteType := ""
+		if updated != nil {
+			noteType = updated.Type
+		}
+		c, r, err := h.embedForNote(ctx, id, noteType, content, argBool(req, "fetch_remote"))
+		if err != nil {
+			return errResult("update_note: embedding files failed: %v", err)
+		}
+		rep = r
+		if err := h.c.UpdateNoteContent(ctx, id, c); err != nil {
 			return errResult("update_note: content update failed: %v", err)
 		}
 	}
@@ -503,7 +552,12 @@ func (h *handlers) updateNote(ctx context.Context, req mcp.CallToolRequest) (*mc
 		}
 		updated = n
 	}
-	return okJSON(updated)
+	if rep.empty() {
+		return okJSON(updated)
+	}
+	out := map[string]any{"note": updated}
+	rep.addTo(out)
+	return okJSON(out)
 }
 
 func (h *handlers) appendContent(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -519,6 +573,10 @@ func (h *handlers) appendContent(ctx context.Context, req mcp.CallToolRequest) (
 	if sep == "" {
 		sep = "\n\n"
 	}
+	add, rep, err := h.embedForNote(ctx, id, "", add, argBool(req, "fetch_remote"))
+	if err != nil {
+		return errResult("append_content: embedding files failed: %v", err)
+	}
 	existing, err := h.c.GetNoteContent(ctx, id)
 	if err != nil {
 		return errResult("append_content: fetch failed: %v", err)
@@ -531,7 +589,9 @@ func (h *handlers) appendContent(ctx context.Context, req mcp.CallToolRequest) (
 	if err := h.c.UpdateNoteContent(ctx, id, combined); err != nil {
 		return errResult("append_content: write failed: %v", err)
 	}
-	return okJSON(map[string]any{"note_id": id, "bytes_written": len(combined)})
+	out := map[string]any{"note_id": id, "bytes_written": len(combined)}
+	rep.addTo(out)
+	return okJSON(out)
 }
 
 func (h *handlers) deleteNote(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -731,8 +791,11 @@ func (h *handlers) batchCreateNotes(ctx context.Context, req mcp.CallToolRequest
 		BranchID     string            `json:"branch_id,omitempty"`
 		ParentNoteID string            `json:"parent_note_id,omitempty"`
 		Labels       map[string]string `json:"labels,omitempty"`
+		Attachments  []embeddedFile    `json:"attachments,omitempty"`
+		EmbedErrors  []embedFailure    `json:"embed_errors,omitempty"`
 		Error        string            `json:"error,omitempty"`
 	}
+	fetchRemote := argBool(req, "fetch_remote")
 	results := make([]result, 0, len(list))
 	for i, item := range list {
 		spec, ok := item.(map[string]any)
@@ -773,10 +836,18 @@ func (h *handlers) batchCreateNotes(ctx context.Context, req mcp.CallToolRequest
 				}
 			}
 		}
-		results = append(results, result{
-			Index: i, Title: title, NoteID: resp.Note.NoteID, BranchID: resp.Branch.BranchID,
-			ParentNoteID: resp.Branch.ParentNoteID, Labels: labels,
-		})
+		{
+			r := result{
+				Index: i, Title: title, NoteID: resp.Note.NoteID, BranchID: resp.Branch.BranchID,
+				ParentNoteID: resp.Branch.ParentNoteID, Labels: labels,
+			}
+			rep, err := h.embedAfterCreate(ctx, resp, creq.Content, fetchRemote)
+			r.Attachments, r.EmbedErrors = rep.Attachments, rep.Errors
+			if err != nil {
+				r.Error = err.Error()
+			}
+			results = append(results, r)
+		}
 	next:
 	}
 	created, failed := 0, 0
@@ -860,7 +931,7 @@ func (h *handlers) getNoteSubtree(ctx context.Context, req mcp.CallToolRequest) 
 			return nil, err
 		}
 		out := &node{NoteID: n.NoteID, Title: n.Title, Type: n.Type, Attributes: n.Attributes}
-		if includeContent {
+		if includeContent && !isBinaryNote(n.Type) {
 			c, err := h.c.GetNoteContent(ctx, id)
 			if err != nil {
 				return nil, fmt.Errorf("get_note_subtree: content fetch for %s failed: %w", id, err)

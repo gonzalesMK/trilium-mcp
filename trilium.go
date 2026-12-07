@@ -148,8 +148,15 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 }
 
 func (c *Client) doText(ctx context.Context, method, path, contentType, body string) error {
+	return c.doRaw(ctx, method, path, contentType, []byte(body))
+}
+
+// doRaw sends body verbatim with the given Content-Type. Used for note and
+// attachment content, which ETAPI accepts as text/plain or, for binary data
+// such as images and PDFs, application/octet-stream.
+func (c *Client) doRaw(ctx context.Context, method, path, contentType string, body []byte) error {
 	return c.tryURLs(func(base string) error {
-		req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
+		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
 		if err != nil {
 			return err
 		}
@@ -226,9 +233,22 @@ func (c *Client) GetNote(ctx context.Context, noteID string) (*Note, error) {
 }
 
 func (c *Client) GetNoteContent(ctx context.Context, noteID string) (string, error) {
-	var out string
+	data, _, err := c.getRaw(ctx, "/etapi/notes/"+url.PathEscape(noteID)+"/content")
+	return string(data), err
+}
+
+// GetNoteContentBytes returns a note's raw content and the Content-Type
+// Trilium reports for it (the note's MIME type).
+func (c *Client) GetNoteContentBytes(ctx context.Context, noteID string) ([]byte, string, error) {
+	return c.getRaw(ctx, "/etapi/notes/"+url.PathEscape(noteID)+"/content")
+}
+
+// getRaw GETs path and returns the body unparsed plus its Content-Type.
+func (c *Client) getRaw(ctx context.Context, path string) ([]byte, string, error) {
+	var out []byte
+	var ctype string
 	err := c.tryURLs(func(base string) error {
-		req, err := http.NewRequestWithContext(ctx, "GET", base+"/etapi/notes/"+url.PathEscape(noteID)+"/content", nil)
+		req, err := http.NewRequestWithContext(ctx, "GET", base+path, nil)
 		if err != nil {
 			return err
 		}
@@ -240,16 +260,83 @@ func (c *Client) GetNoteContent(ctx context.Context, noteID string) (string, err
 		defer resp.Body.Close()
 		data, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode >= 300 {
-			return fmt.Errorf("etapi GET content: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+			return fmt.Errorf("etapi GET %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(data)))
 		}
-		out = string(data)
+		out = data
+		ctype = resp.Header.Get("Content-Type")
 		return nil
 	})
-	return out, err
+	return out, ctype, err
 }
 
 func (c *Client) UpdateNoteContent(ctx context.Context, noteID, content string) error {
 	return c.doText(ctx, "PUT", "/etapi/notes/"+url.PathEscape(noteID)+"/content", "text/plain", content)
+}
+
+// UpdateNoteContentBytes replaces a note's content with binary data (the
+// body of an image or file note).
+func (c *Client) UpdateNoteContentBytes(ctx context.Context, noteID string, data []byte) error {
+	return c.doRaw(ctx, "PUT", "/etapi/notes/"+url.PathEscape(noteID)+"/content", "application/octet-stream", data)
+}
+
+// Attachment is a file owned by a note: an image embedded in its text, a PDF,
+// etc. Text notes reference image attachments as
+// api/attachments/<id>/image/<title> and file attachments as
+// #root/<noteId>?viewMode=attachments&attachmentId=<id>.
+type Attachment struct {
+	AttachmentID    string `json:"attachmentId,omitempty"`
+	OwnerID         string `json:"ownerId"`
+	Role            string `json:"role"`
+	Mime            string `json:"mime"`
+	Title           string `json:"title"`
+	Position        int    `json:"position,omitempty"`
+	BlobID          string `json:"blobId,omitempty"`
+	DateModified    string `json:"dateModified,omitempty"`
+	UtcDateModified string `json:"utcDateModified,omitempty"`
+	ContentLength   int    `json:"contentLength,omitempty"`
+}
+
+// CreateAttachment creates an empty attachment. ETAPI stores the create
+// request's content as text, so binary data goes up afterwards through
+// PutAttachmentContent.
+func (c *Client) CreateAttachment(ctx context.Context, a Attachment) (*Attachment, error) {
+	body := map[string]any{"ownerId": a.OwnerID, "role": a.Role, "mime": a.Mime, "title": a.Title, "content": ""}
+	if a.Position != 0 {
+		body["position"] = a.Position
+	}
+	var out Attachment
+	if err := c.do(ctx, "POST", "/etapi/attachments", body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) PutAttachmentContent(ctx context.Context, attachmentID string, data []byte) error {
+	return c.doRaw(ctx, "PUT", "/etapi/attachments/"+url.PathEscape(attachmentID)+"/content", "application/octet-stream", data)
+}
+
+func (c *Client) GetAttachment(ctx context.Context, attachmentID string) (*Attachment, error) {
+	var out Attachment
+	if err := c.do(ctx, "GET", "/etapi/attachments/"+url.PathEscape(attachmentID), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) GetAttachmentContent(ctx context.Context, attachmentID string) ([]byte, string, error) {
+	return c.getRaw(ctx, "/etapi/attachments/"+url.PathEscape(attachmentID)+"/content")
+}
+
+func (c *Client) ListAttachments(ctx context.Context, noteID string) ([]Attachment, error) {
+	var out []Attachment
+	if err := c.do(ctx, "GET", "/etapi/notes/"+url.PathEscape(noteID)+"/attachments", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) DeleteAttachment(ctx context.Context, attachmentID string) error {
+	return c.do(ctx, "DELETE", "/etapi/attachments/"+url.PathEscape(attachmentID), nil, nil)
 }
 
 func (c *Client) PatchNote(ctx context.Context, noteID string, patch map[string]any) (*Note, error) {

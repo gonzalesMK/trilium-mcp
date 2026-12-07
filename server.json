@@ -7,11 +7,11 @@
     "url": "https://github.com/OVDEN13/trilium-mcp",
     "source": "github"
   },
-  "version": "0.1.5",
+  "version": "0.2.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/ovden13/trilium-mcp:0.1.5",
+      "identifier": "ghcr.io/ovden13/trilium-mcp:0.2.0",
       "transport": {
         "type": "stdio"
       },

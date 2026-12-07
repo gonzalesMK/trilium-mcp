@@ -115,6 +115,7 @@ func TestRegister_AddsAllTools(t *testing.T) {
 		"search_notes", "add_label", "add_relation", "remove_attribute", "list_attributes",
 		"move_note", "clone_note", "delete_branch", "batch_create_notes",
 		"batch_delete_notes", "get_note_subtree",
+		"attach_file", "create_file_note", "list_attachments", "get_attachment",
 	}
 	got := make(map[string]mcp.Tool, len(tools))
 	for _, tl := range tools {

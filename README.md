@@ -34,6 +34,29 @@ It is intentionally minimal: ten tools, ~600 lines of Go, zero clever abstractio
 | `add_relation` | Attach a relation (`~name → noteId`) — like a foreign key between notes. |
 | `remove_attribute` | Remove a label or relation by its attribute id. |
 | `list_attributes` | List all labels and relations on a note. |
+| `attach_file` | Upload an image or PDF (local path or web URL) as a note attachment, and insert it into the note's text. |
+| `create_file_note` | Create a standalone image note or file note from a local path or web URL. |
+| `list_attachments` | List a note's attachments (images, PDFs, files). |
+| `get_attachment` | Fetch an attachment or image/file note: images come back viewable, other files are saved locally. |
+
+## Files and images
+
+**Automatic embedding.** `create_note`, `update_note`, `append_content` and `batch_create_notes` look for local file paths in a text note's content, upload those files as attachments, and rewrite the references, exactly as if you had pasted them into Trilium:
+
+| You write | Becomes |
+| --- | --- |
+| `<img src="/home/me/shot.png">` or `![alt](/home/me/shot.png)` | an inline image attachment |
+| `<a href="/home/me/paper.pdf">` or `[paper](/home/me/paper.pdf)` | a file attachment link |
+
+Paths may be absolute, `~/…`, `file://…`, `%`-encoded, or `<wrapped in angle brackets>` in markdown when they contain spaces. Each file is uploaded once per call even if referenced several times. Content inside `<pre>` and `<code>` is never touched. Files that can't be used are listed under `embed_errors` and their references left unchanged; the call still succeeds. Code, image and file notes are left alone.
+
+Web images (`<img src="https://…">`) are only downloaded and stored when you pass `fetch_remote: true`; ordinary web links always stay links.
+
+**Safety.**
+- Only images (PNG, JPEG, GIF, WebP, BMP, SVG, AVIF, ICO) and PDF are accepted by default, judged by file content rather than name, so a stray path to `.env` or a key file is refused. Add more types with `TRILIUM_MCP_EXTRA_FILE_TYPES`.
+- Files are capped at `TRILIUM_MCP_MAX_FILE_MB`.
+- Web downloads use a separate client that never sends your Trilium token, ignores proxies, follows at most 5 redirects, and refuses loopback, private, link-local and CGNAT/Tailscale addresses (checked on every connection, so redirects can't get around it) unless `TRILIUM_MCP_ALLOW_PRIVATE_URLS=1`.
+- Every download is kept as a local copy (mode 0600) in `<files dir>/downloads`; files fetched from Trilium that can't be shown inline go to `<files dir>/from-trilium`. `get_attachment`'s `save_to` never overwrites.
 
 ## Quick start
 
@@ -173,6 +196,10 @@ Full reference: [Trilium search docs](https://github.com/TriliumNext/Notes/wiki/
 | `TRILIUM_URL` | *required* | Base URL of your Trilium instance, e.g. `http://localhost:8092`. The `/etapi` path is added automatically, but a trailing `/etapi` is tolerated and stripped (so `http://localhost:8092/etapi` also works). Accepts multiple URLs separated by commas — the server tries them in order and falls back to the next one on transport errors (DNS/connection/timeout). HTTP errors like 404 are returned immediately without retry. Example: `http://192.168.0.10:8092,https://memo.example.com` (fast LAN first, public fallback). |
 | `TRILIUM_TOKEN` | *required* | ETAPI token from Trilium settings |
 | `TRILIUM_HTTP_TIMEOUT_SECONDS` | `30` | Per-request timeout |
+| `TRILIUM_MCP_MAX_FILE_MB` | `25` | Largest file the file tools will upload or download |
+| `TRILIUM_MCP_FILES_DIR` | `~/.cache/trilium-mcp` | Where web downloads and fetched files are kept |
+| `TRILIUM_MCP_EXTRA_FILE_TYPES` | — | Comma-separated MIME types to allow besides images and PDF, e.g. `application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain` |
+| `TRILIUM_MCP_ALLOW_PRIVATE_URLS` | off | `1` lets web downloads reach loopback/private/Tailscale addresses |
 | `TRILIUM_MCP_LOG` | `info` | `off` / `info` / `debug`. Logs are written to **stderr** (stdout is reserved for the MCP JSON-RPC stream). `info` shows one line per tool call with name + duration + ok/error. `debug` also shows the request arguments and a truncated preview of the response. |
 
 ## Building from source
