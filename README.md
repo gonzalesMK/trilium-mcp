@@ -1,5 +1,7 @@
 # trilium-mcp
 
+> **Fork of [OVDEN13/trilium-mcp](https://github.com/OVDEN13/trilium-mcp)** that adds image and file support: upload images and PDFs as attachments (from local paths or web URLs), embed local files referenced in note text automatically, and view attachments. See [Files and images](#files-and-images). All credit for the original server goes to its authors.
+
 An [MCP](https://modelcontextprotocol.io) server that lets AI agents (Claude Desktop, Claude Code, any MCP-compatible client) read and write a self-hosted [TriliumNext](https://github.com/TriliumNext/Notes) knowledge base over its [ETAPI](https://github.com/TriliumNext/Notes/wiki/ETAPI).
 
 Single static Go binary. No runtime dependencies. Talks to your local Trilium over HTTP(S) and to the client over stdio.
@@ -83,18 +85,18 @@ Open `http://localhost:8092/`, finish the setup wizard, then **Options → ETAPI
 
 ### 2. Install trilium-mcp
 
-**Pre-built binary** (recommended) — grab the right archive from [Releases](https://github.com/OVDEN13/trilium-mcp/releases).
+**Pre-built binary** (recommended) — grab the right archive from [Releases](https://github.com/gonzalesMK/trilium-mcp/releases).
 
 **From source** with Go 1.23+:
 
 ```bash
-go install github.com/OVDEN13/trilium-mcp@latest
+go install github.com/gonzalesMK/trilium-mcp@latest
 ```
 
 **With Docker** (no Go on host):
 
 ```bash
-git clone https://github.com/OVDEN13/trilium-mcp && cd trilium-mcp
+git clone https://github.com/gonzalesMK/trilium-mcp && cd trilium-mcp
 docker build -t trilium-mcp .
 ```
 
@@ -205,7 +207,7 @@ Full reference: [Trilium search docs](https://github.com/TriliumNext/Notes/wiki/
 ## Building from source
 
 ```bash
-git clone https://github.com/OVDEN13/trilium-mcp
+git clone https://github.com/gonzalesMK/trilium-mcp
 cd trilium-mcp
 go build -ldflags="-s -w" -o trilium-mcp .
 ```
@@ -236,6 +238,6 @@ For substantive changes, please open an issue first to discuss the shape.
 
 ## License
 
-[MIT](./LICENSE).
+[MIT](./LICENSE). Third-party library licenses: [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
 `trilium-mcp` is an independent project; it is not endorsed by or affiliated with the TriliumNext project. TriliumNext itself is AGPL-3.0; this MCP server talks to it only over its public ETAPI.

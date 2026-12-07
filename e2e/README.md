@@ -26,4 +26,4 @@ It exits non-zero on the first failed assertion. The notes it creates are delete
 
 ## Why not in CI
 
-Running this in CI would need to bootstrap a real TriliumNext (set up account, create an ETAPI token) inside the workflow — currently more friction than value. The CI workflow only runs the stdio handshake smoke test. If you want the full e2e in CI, see [issues](https://github.com/OVDEN13/trilium-mcp/issues).
+Running this in CI would need to bootstrap a real TriliumNext (set up account, create an ETAPI token) inside the workflow — currently more friction than value. The CI workflow only runs the stdio handshake smoke test. If you want the full e2e in CI, see [issues](https://github.com/gonzalesMK/trilium-mcp/issues).

@@ -1,4 +1,4 @@
-module github.com/OVDEN13/trilium-mcp
+module github.com/gonzalesMK/trilium-mcp
 
 go 1.23
 

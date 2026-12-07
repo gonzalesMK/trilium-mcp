@@ -47,6 +47,8 @@ jobs:
         with:
           files: |
             trilium-mcp-*
+            LICENSE
+            THIRD_PARTY_NOTICES.md
 
   docker:
     runs-on: ubuntu-latest
@@ -71,11 +73,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/ovden13/trilium-mcp:${{ steps.ver.outputs.version }}
-            ghcr.io/ovden13/trilium-mcp:latest
+            ghcr.io/gonzalesmk/trilium-mcp:${{ steps.ver.outputs.version }}
+            ghcr.io/gonzalesmk/trilium-mcp:latest
           labels: |
-            io.modelcontextprotocol.server.name=io.github.OVDEN13/trilium-mcp
-            org.opencontainers.image.source=https://github.com/OVDEN13/trilium-mcp
+            io.modelcontextprotocol.server.name=io.github.gonzalesMK/trilium-mcp
+            org.opencontainers.image.source=https://github.com/gonzalesMK/trilium-mcp
             org.opencontainers.image.version=${{ steps.ver.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
